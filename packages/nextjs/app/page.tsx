@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { addEnsContracts } from "@ensdomains/ensjs";
+import { setTextRecord } from "@ensdomains/ensjs/wallet";
 import type { NextPage } from "next";
-import { createPublicClient, http } from "viem";
+import { createPublicClient, createWalletClient, custom, http } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize } from "viem/ens";
 import { useAccount } from "wagmi";
@@ -20,10 +22,30 @@ interface ENSProfile {
   location?: string;
 }
 
+const commonTextRecordKeys = [
+  "description",
+  "url",
+  "email",
+  "twitter",
+  "github",
+  "discord",
+  "telegram",
+  "location",
+  "avatar",
+  "header",
+  "com.twitter",
+  "com.github",
+  "com.discord",
+];
+
 const Home: NextPage = () => {
   const { address: connectedAddress } = useAccount();
   const [ensProfile, setEnsProfile] = useState<ENSProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  const [connectedEnsName, setConnectedEnsName] = useState<string | null>(null);
+  const [textRecordKey, setTextRecordKey] = useState("");
+  const [textRecordValue, setTextRecordValue] = useState("");
+  const [isSettingRecord, setIsSettingRecord] = useState(false);
 
   useEffect(() => {
     const fetchENSProfile = async () => {
@@ -41,9 +63,12 @@ const Home: NextPage = () => {
 
         if (!ensName) {
           setEnsProfile(null);
+          setConnectedEnsName(null);
           setIsLoadingProfile(false);
           return;
         }
+
+        setConnectedEnsName(ensName);
 
         // Fetch text records from ENS
         const [name, bio, url, location] = await Promise.all([
@@ -139,6 +164,111 @@ const Home: NextPage = () => {
 
             {!isLoadingProfile && connectedAddress && !ensProfile && (
               <div className="mt-4 text-sm text-gray-500">No ENS profile found for this address</div>
+            )}
+
+            {/* Set Text Record Form */}
+            {connectedEnsName && (
+              <div className="mt-6 p-4 bg-base-200 rounded-lg max-w-md w-full">
+                <h3 className="text-lg font-bold mb-3">Set Text Record</h3>
+                <p className="text-sm text-gray-600 mb-4">ENS Name: {connectedEnsName}</p>
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-sm font-semibold text-gray-600">Record Key</label>
+                    <input
+                      type="text"
+                      value={textRecordKey}
+                      onChange={e => setTextRecordKey(e.target.value)}
+                      placeholder="e.g., twitter, github, description"
+                      className="input input-bordered w-full mt-1"
+                      list="record-keys"
+                    />
+                    <datalist id="record-keys">
+                      {commonTextRecordKeys.map(key => (
+                        <option key={key} value={key} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="text-sm font-semibold text-gray-600">Record Value</label>
+                    <input
+                      type="text"
+                      value={textRecordValue}
+                      onChange={e => setTextRecordValue(e.target.value)}
+                      placeholder="Enter the value for this record"
+                      className="input input-bordered w-full mt-1"
+                    />
+                  </div>
+                  <button
+                    onClick={async () => {
+                      if (!textRecordKey || !connectedEnsName || !window.ethereum) return;
+
+                      setIsSettingRecord(true);
+                      try {
+                        // Create a wallet client using the browser's ethereum provider
+                        const baseWalletClient = createWalletClient({
+                          chain: mainnet,
+                          transport: custom(window.ethereum),
+                        });
+
+                        // Request account if needed
+                        const [account] = await baseWalletClient.requestAddresses();
+
+                        // Get the resolver address for the name
+                        const resolverAddress = await publicClient.getEnsResolver({
+                          name: normalize(connectedEnsName),
+                        });
+
+                        if (!resolverAddress) {
+                          throw new Error("No resolver found for this ENS name");
+                        }
+
+                        // Create a wallet client with ENS support
+                        const walletClient = createWalletClient({
+                          account,
+                          chain: addEnsContracts(mainnet),
+                          transport: custom(window.ethereum),
+                        });
+
+                        const hash = await setTextRecord(walletClient, {
+                          name: connectedEnsName,
+                          key: textRecordKey,
+                          value: textRecordValue,
+                          resolverAddress,
+                        });
+
+                        console.log("Transaction hash:", hash);
+
+                        // Wait for transaction confirmation
+                        const receipt = await publicClient.waitForTransactionReceipt({ hash });
+
+                        if (receipt.status === "success") {
+                          console.log("Text record set successfully!");
+                          // Clear form
+                          setTextRecordKey("");
+                          setTextRecordValue("");
+                          // Optionally refresh the profile
+                          window.location.reload();
+                        }
+                      } catch (error) {
+                        console.error("Error setting text record:", error);
+                      } finally {
+                        setIsSettingRecord(false);
+                      }
+                    }}
+                    disabled={!textRecordKey || !textRecordValue || isSettingRecord}
+                    className="btn btn-primary w-full"
+                  >
+                    {isSettingRecord ? (
+                      <>
+                        <span className="loading loading-spinner loading-sm"></span>
+                        Setting Record...
+                      </>
+                    ) : (
+                      "Set Text Record"
+                    )}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
